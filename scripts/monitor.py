@@ -19,8 +19,35 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from pathlib import Path
+
 from strikeforce.core.rules import RuleSet
 from strikeforce.training.config import TrainingConfig
+
+
+def find_latest_checkpoint(checkpoint_dir: str) -> str | None:
+    """Find the most recently modified .zip model in checkpoint_dir."""
+    ckpt = Path(checkpoint_dir)
+    if not ckpt.is_dir():
+        return None
+
+    # Prefer final_model, then best_model, then latest timestamped checkpoint
+    for preferred in ["final_model.zip", "best_model.zip"]:
+        p = ckpt / preferred
+        if p.exists():
+            candidates = [p]
+            break
+    else:
+        candidates = []
+
+    # Also collect all sf1_*_steps.zip files
+    candidates.extend(sorted(ckpt.glob("sf1_*_steps.zip"), key=lambda p: p.stat().st_mtime))
+
+    if not candidates:
+        return None
+
+    latest = max(candidates, key=lambda p: p.stat().st_mtime)
+    return str(latest)
 
 
 def find_free_port(start: int = 6006) -> int:
@@ -61,6 +88,8 @@ def main():
                         default="basic", help="Rule set")
     parser.add_argument("--resume", type=str, default=None,
                         help="Path to model to resume training")
+    parser.add_argument("--auto-resume", action="store_true",
+                        help="Automatically resume from the latest checkpoint")
     parser.add_argument("--batch", type=int, default=1024,
                         help="Steps per training batch (Pygame mode)")
     parser.add_argument("--speed", type=int, default=2, choices=range(5),
@@ -83,6 +112,15 @@ def main():
     config = TrainingConfig(total_timesteps=args.timesteps)
     os.makedirs(config.log_dir, exist_ok=True)
     os.makedirs(config.checkpoint_dir, exist_ok=True)
+
+    # Auto-resume: find latest checkpoint if no explicit --resume given
+    model_path = args.resume
+    if model_path is None and args.auto_resume:
+        model_path = find_latest_checkpoint(config.checkpoint_dir)
+        if model_path:
+            print(f"Auto-resuming from: {model_path}")
+        else:
+            print("No checkpoint found, starting fresh.")
 
     # Launch TensorBoard
     tb_proc = None
@@ -112,7 +150,7 @@ def main():
                 config=config,
                 rules=rules,
                 opponent_type="random",
-                model_path=args.resume,
+                model_path=model_path,
             )
         else:
             # Pygame mode: use train_and_watch
@@ -122,7 +160,7 @@ def main():
                 rules=rules,
                 steps_per_batch=args.batch,
                 total_timesteps=args.timesteps,
-                model_path=args.resume,
+                model_path=model_path,
                 speed_idx=args.speed,
             )
     except KeyboardInterrupt:

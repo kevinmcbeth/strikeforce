@@ -388,6 +388,10 @@ def draw_training_stats(surface, stats, x, y, w):
     hm_mode = stats.get("heatmap_mode", 0)
     lines.append((f"Heatmap: {HEATMAP_MODE_NAMES[hm_mode]} (H)", (200, 200, 120)))
 
+    show_every = stats.get("show_every", 1)
+    if show_every > 1:
+        lines.append((f"Show every: {show_every} batches", (140, 160, 180)))
+
     phase = stats.get("phase", "")
     if phase == "training":
         lines.append(("TRAINING...", (255, 200, 80)))
@@ -447,6 +451,7 @@ def run_training_viewer(
     dual_mode: bool = False,
     soviet_model_path: str | None = None,
     us_model_path: str | None = None,
+    show_every: int = 1,
 ) -> None:
     pygame.init()
     screen = pygame.display.set_mode((SCREEN_WIDTH, SCREEN_HEIGHT))
@@ -469,6 +474,7 @@ def run_training_viewer(
         "phase": "starting",
         "heatmap_mode": HEATMAP_ACTION_PROBS,
         "dual_mode": dual_mode,
+        "show_every": show_every,
     }
     metrics_callback = MetricsCallback(metrics, stats, heatmap_accum)
 
@@ -527,46 +533,50 @@ def run_training_viewer(
     training_done = False
     batch_ready = threading.Event()
 
-    def train_one_batch():
+    def train_batches(n_batches: int):
         try:
-            if dual_mode:
-                # Train Soviet batch
-                soviet_model.learn(
-                    total_timesteps=steps_per_batch,
-                    reset_num_timesteps=False,
-                    progress_bar=False,
-                    callback=[metrics_callback],
-                )
-                # Train US batch
-                us_model.learn(
-                    total_timesteps=steps_per_batch,
-                    reset_num_timesteps=False,
-                    progress_bar=False,
-                    callback=[],
-                )
-                # Update frozen opponents
-                us_opponent.set_model(us_model)
-                soviet_opponent.set_model(soviet_model)
-                demo_opponent.set_model(us_model)
-            else:
-                model.learn(
-                    total_timesteps=steps_per_batch,
-                    reset_num_timesteps=False,
-                    progress_bar=False,
-                    callback=[metrics_callback],
-                )
-                selfplay_opponent.set_model(model)
-                demo_opponent.set_model(model)
+            for i in range(n_batches):
+                if dual_mode:
+                    # Train Soviet batch
+                    soviet_model.learn(
+                        total_timesteps=steps_per_batch,
+                        reset_num_timesteps=False,
+                        progress_bar=False,
+                        callback=[metrics_callback],
+                    )
+                    # Train US batch
+                    us_model.learn(
+                        total_timesteps=steps_per_batch,
+                        reset_num_timesteps=False,
+                        progress_bar=False,
+                        callback=[],
+                    )
+                    # Update frozen opponents
+                    us_opponent.set_model(us_model)
+                    soviet_opponent.set_model(soviet_model)
+                    demo_opponent.set_model(us_model)
+                else:
+                    model.learn(
+                        total_timesteps=steps_per_batch,
+                        reset_num_timesteps=False,
+                        progress_bar=False,
+                        callback=[metrics_callback],
+                    )
+                    selfplay_opponent.set_model(model)
+                    demo_opponent.set_model(model)
 
-            stats["timesteps"] += steps_per_batch
-            stats["batch"] += 1
+                stats["timesteps"] += steps_per_batch
+                stats["batch"] += 1
 
-            ent = 0.0
-            m = soviet_model if dual_mode else model
-            if hasattr(m, 'logger') and m.logger is not None:
-                nv = getattr(m.logger, 'name_to_value', {})
-                ent = abs(nv.get('train/entropy_loss', 0.0))
-            metrics.record_batch(stats["timesteps"], entropy=ent)
+                ent = 0.0
+                m = soviet_model if dual_mode else model
+                if hasattr(m, 'logger') and m.logger is not None:
+                    nv = getattr(m.logger, 'name_to_value', {})
+                    ent = abs(nv.get('train/entropy_loss', 0.0))
+                metrics.record_batch(stats["timesteps"], entropy=ent)
+
+                if stats["timesteps"] >= total_timesteps:
+                    break
         except Exception as e:
             print(f"Training error: {e}")
         finally:
@@ -664,7 +674,7 @@ def run_training_viewer(
                 if not training_done:
                     stats["phase"] = "training"
                     batch_ready.clear()
-                    threading.Thread(target=train_one_batch, daemon=True).start()
+                    threading.Thread(target=train_batches, args=(show_every,), daemon=True).start()
                 else:
                     start_demo()
                     stats["phase"] = "complete"
@@ -752,11 +762,14 @@ def main():
     parser.add_argument("--batch", type=int, default=1024)
     parser.add_argument("--model", type=str, default=None, help="Resume from model")
     parser.add_argument("--speed", type=int, default=1, choices=range(5))
+    parser.add_argument("--show-every", type=int, default=1,
+                        help="Training batches between demo games (default: 1)")
     args = parser.parse_args()
 
     rules = {"basic": RuleSet.basic, "advanced": RuleSet.advanced, "expert": RuleSet.expert}[args.rules]()
     run_training_viewer(rules=rules, steps_per_batch=args.batch,
-                        total_timesteps=args.timesteps, model_path=args.model, speed_idx=args.speed)
+                        total_timesteps=args.timesteps, model_path=args.model,
+                        speed_idx=args.speed, show_every=args.show_every)
 
 
 if __name__ == "__main__":

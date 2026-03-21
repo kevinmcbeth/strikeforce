@@ -54,6 +54,7 @@ class StrikeForceEnv(gymnasium.Env):
         self._prev_town_count = 0
         self._prev_unit_count = 0
         self._prev_enemy_count = 0
+        self._prev_board: np.ndarray | None = None
 
         # Per-episode tracking for enhanced metrics
         self._action_counts: dict[str, int] = {}
@@ -78,12 +79,14 @@ class StrikeForceEnv(gymnasium.Env):
         super().reset(seed=seed)
         self.engine = GameEngine.new_game(self.rules)
         self._reset_episode_tracking()
+        self._prev_board = None
 
         # If opponent goes first, play their turn
         self._play_opponent_phases()
 
         self._update_prev_counts()
-        obs = encode_observation(self.engine, self.agent_faction)
+        obs = encode_observation(self.engine, self.agent_faction, prev_board=self._prev_board)
+        self._prev_board = obs["board"].copy()
         return obs, {"action_mask": self.action_masks()}
 
     def step(self, action: int) -> tuple[dict, float, bool, bool, dict]:
@@ -121,7 +124,8 @@ class StrikeForceEnv(gymnasium.Env):
 
         terminated = self.engine.game_over
         truncated = False
-        obs = encode_observation(self.engine, self.agent_faction)
+        obs = encode_observation(self.engine, self.agent_faction, prev_board=self._prev_board)
+        self._prev_board = obs["board"].copy()
         info = {"action_mask": self.action_masks()}
 
         if terminated:

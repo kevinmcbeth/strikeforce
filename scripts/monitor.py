@@ -111,6 +111,8 @@ def main():
                         help="Use self-play (single model, frozen copy as opponent)")
     parser.add_argument("--dual", action="store_true",
                         help="Dual self-play: separate Soviet and US models")
+    parser.add_argument("--show-every", type=int, default=1,
+                        help="Training batches between demo games (default: 1)")
     parser.add_argument("--headless", action="store_true",
                         help="Run without Pygame visualization")
     parser.add_argument("--no-tensorboard", action="store_true",
@@ -194,6 +196,7 @@ def main():
                     dual_mode=True,
                     soviet_model_path=soviet_path,
                     us_model_path=us_path,
+                    show_every=args.show_every,
                 )
         elif args.headless:
             from strikeforce.training.train import train
@@ -214,6 +217,7 @@ def main():
                 total_timesteps=args.timesteps,
                 model_path=model_path,
                 speed_idx=args.speed,
+                show_every=args.show_every,
             )
     except KeyboardInterrupt:
         print("\nTraining interrupted by user.")

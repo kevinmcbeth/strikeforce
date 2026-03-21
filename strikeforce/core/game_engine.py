@@ -52,6 +52,8 @@ class GameEngine:
     # VP tracking (expert)
     vp_soviet: int = 0
     vp_us: int = 0
+    # Combat log for metrics tracking
+    combat_log: list[tuple[str, int]] = field(default_factory=list)
 
     @staticmethod
     def new_game(rules: RuleSet | None = None) -> GameEngine:
@@ -379,6 +381,7 @@ class GameEngine:
                 column = get_crt_column_basic(len(attackers))
 
             result = resolve_combat(column)
+            self.combat_log.append((result.name, len(attackers)))
             self._apply_combat_result(result, attackers, defenders, combat)
 
         self.pending_combats.clear()

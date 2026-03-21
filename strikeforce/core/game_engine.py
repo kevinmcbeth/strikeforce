@@ -127,21 +127,18 @@ class GameEngine:
         self.winner = self._determine_winner()
 
     def _determine_winner(self) -> Faction | None:
-        """Determine winner based on town control."""
+        """Determine winner based on town control.
+
+        Soviet wins by capturing 2+ of 3 towns. US wins by preventing it.
+        """
         towns = self.game_map.towns()
         soviet_towns = 0
-        us_towns = 0
         for town in towns:
-            faction = self.registry.faction_at(town)
-            if faction == Faction.SOVIET:
+            if self.registry.faction_at(town) == Faction.SOVIET:
                 soviet_towns += 1
-            elif faction == Faction.US:
-                us_towns += 1
         if soviet_towns >= 2:
             return Faction.SOVIET
-        if us_towns >= 2:
-            return Faction.US
-        return None  # Draw
+        return Faction.US
 
     # -- Movement cost --
 

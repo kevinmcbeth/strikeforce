@@ -73,7 +73,7 @@ class TestInBounds:
 class TestAllHexes:
     def test_count(self):
         hexes = list(all_hexes())
-        assert len(hexes) == 9 * 8  # 72 hexes
+        assert len(hexes) == 68  # 5 even cols × 8 + 4 odd cols × 7
 
 
 class TestReachableHexes:

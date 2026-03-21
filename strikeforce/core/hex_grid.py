@@ -22,7 +22,10 @@ class Hex:
     row: int
 
     def in_bounds(self) -> bool:
-        return 0 <= self.col < COLS and 0 <= self.row < ROWS
+        if not (0 <= self.col < COLS):
+            return False
+        max_row = ROWS - 1 if self.col % 2 == 0 else ROWS - 2
+        return 0 <= self.row <= max_row
 
     def to_cube(self) -> Cube:
         q = self.col
@@ -77,10 +80,15 @@ def hex_neighbors(h: Hex) -> list[Hex]:
     return result
 
 
+def max_row(col: int) -> int:
+    """Maximum row index for a given column (odd columns are shorter)."""
+    return ROWS - 1 if col % 2 == 0 else ROWS - 2
+
+
 def all_hexes() -> Iterator[Hex]:
     """Iterate over every hex on the board."""
     for col in range(COLS):
-        for row in range(ROWS):
+        for row in range(max_row(col) + 1):
             yield Hex(col, row)
 
 

@@ -8,9 +8,9 @@ from strikeforce.core.rules import RuleSet, RuleLevel
 
 
 def setup_basic_units(registry: UnitRegistry) -> None:
-    """Place 4 infantry per side for Basic/Advanced rules."""
+    """Place 6 Soviet and 4 US infantry for Basic/Advanced rules."""
     # Soviet starting positions (east side)
-    soviet_positions = [Hex(7, 0), Hex(7, 2), Hex(8, 4), Hex(8, 6)]
+    soviet_positions = [Hex(7, 0), Hex(8, 0), Hex(8, 1), Hex(8, 6), Hex(8, 7), Hex(7, 6)]
     for pos in soviet_positions:
         registry.add_unit(
             faction=Faction.SOVIET,
@@ -21,8 +21,8 @@ def setup_basic_units(registry: UnitRegistry) -> None:
             position=pos,
         )
 
-    # US starting positions (west side)
-    us_positions = [Hex(1, 1), Hex(1, 3), Hex(0, 4), Hex(0, 6)]
+    # US starting positions (west side, 2 start on towns)
+    us_positions = [Hex(1, 6), Hex(2, 1), Hex(3, 2), Hex(3, 4)]
     for pos in us_positions:
         registry.add_unit(
             faction=Faction.US,

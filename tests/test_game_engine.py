@@ -21,13 +21,13 @@ class TestNewGame:
         assert engine.turn == 1
         assert not engine.game_over
 
-    def test_basic_game_has_8_units(self):
+    def test_basic_game_has_10_units(self):
         engine = GameEngine.new_game(RuleSet.basic())
-        assert len(engine.registry.all_units()) == 8
+        assert len(engine.registry.all_units()) == 10
 
-    def test_four_per_side(self):
+    def test_units_per_side(self):
         engine = GameEngine.new_game(RuleSet.basic())
-        assert len(engine.registry.active_units(Faction.SOVIET)) == 4
+        assert len(engine.registry.active_units(Faction.SOVIET)) == 6
         assert len(engine.registry.active_units(Faction.US)) == 4
 
 

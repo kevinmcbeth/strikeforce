@@ -30,8 +30,8 @@ class RuleSet:
         return RuleSet(
             level=RuleLevel.BASIC,
             max_stacking=1,
-            forest_passable=False,
-            forest_mp_cost=99,
+            forest_passable=True,
+            forest_mp_cost=2,
             forest_defense_bonus=0,
             zoc_enabled=False,
             events_enabled=False,

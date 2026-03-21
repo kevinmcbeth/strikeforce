@@ -420,26 +420,43 @@ def make_selfplay_env(rules, selfplay_opponent, seed=0):
 
 # ── Main loop ────────────────────────────────────────────────────────────
 
+def _make_model(env, steps_per_batch):
+    """Create a fresh MaskablePPO with StrikeForce architecture."""
+    import torch
+    from strikeforce.training.feature_extractor import StrikeForceExtractor
+    policy_kwargs = dict(
+        features_extractor_class=StrikeForceExtractor,
+        features_extractor_kwargs=dict(features_dim=320),
+        net_arch=dict(pi=[128, 128], vf=[128, 128]),
+        activation_fn=torch.nn.ReLU,
+    )
+    return MaskablePPO(
+        "MultiInputPolicy", env,
+        learning_rate=3e-4, n_steps=steps_per_batch, batch_size=64,
+        n_epochs=10, gamma=0.99, ent_coef=0.01, verbose=0,
+        policy_kwargs=policy_kwargs,
+    )
+
+
 def run_training_viewer(
     rules: RuleSet,
     steps_per_batch: int = 2048,
     total_timesteps: int = 100_000,
     model_path: str | None = None,
     speed_idx: int = 1,
+    dual_mode: bool = False,
+    soviet_model_path: str | None = None,
+    us_model_path: str | None = None,
 ) -> None:
     pygame.init()
     screen = pygame.display.set_mode((SCREEN_WIDTH, SCREEN_HEIGHT))
-    pygame.display.set_caption("Strike Force One - Self-Play Training")
+    caption = "Strike Force One - Dual Self-Play" if dual_mode else "Strike Force One - Self-Play Training"
+    pygame.display.set_caption(caption)
     clock = pygame.time.Clock()
 
     board_w = SCREEN_WIDTH - LOG_WIDTH
     renderer = HexRenderer(board_w, SCREEN_HEIGHT)
     renderer.init_fonts()
-
-    # Self-play opponent (frozen model copy, plays as US)
-    selfplay_opponent = SelfPlayOpponent(faction=Faction.US)
-
-    train_env = DummyVecEnv([make_selfplay_env(rules, selfplay_opponent, seed=42)])
 
     metrics = MetricsHistory()
     heatmap_accum = HeatmapAccumulator(max_episodes=50)
@@ -451,36 +468,55 @@ def run_training_viewer(
         "train_wins": 0, "train_losses": 0, "train_draws": 0,
         "phase": "starting",
         "heatmap_mode": HEATMAP_ACTION_PROBS,
+        "dual_mode": dual_mode,
     }
     metrics_callback = MetricsCallback(metrics, stats, heatmap_accum)
 
-    if model_path and os.path.exists(model_path):
-        print(f"Loading model from {model_path}")
-        model = MaskablePPO.load(model_path, env=train_env)
-    else:
-        import torch
-        from strikeforce.training.feature_extractor import StrikeForceExtractor
-        policy_kwargs = dict(
-            features_extractor_class=StrikeForceExtractor,
-            features_extractor_kwargs=dict(features_dim=320),
-            net_arch=dict(pi=[128, 128], vf=[128, 128]),
-            activation_fn=torch.nn.ReLU,
-        )
-        model = MaskablePPO(
-            "MultiInputPolicy", train_env,
-            learning_rate=3e-4, n_steps=steps_per_batch, batch_size=64,
-            n_epochs=10, gamma=0.99, ent_coef=0.01, verbose=0,
-            policy_kwargs=policy_kwargs,
-        )
+    if dual_mode:
+        # Dual mode: separate Soviet and US models
+        # Soviet trains against frozen US opponent
+        us_opponent = SelfPlayOpponent(faction=Faction.US)
+        soviet_train_env = DummyVecEnv([make_selfplay_env(rules, us_opponent, seed=42)])
+        # US trains against frozen Soviet opponent
+        soviet_opponent = SelfPlayOpponent(faction=Faction.SOVIET)
+        us_train_env = DummyVecEnv([
+            lambda: StrikeForceEnv(rules=rules, agent_faction=Faction.US, opponent=soviet_opponent)
+        ])
 
-    # Give opponent first snapshot of the model
-    selfplay_opponent.set_model(model)
+        if soviet_model_path and os.path.exists(soviet_model_path):
+            soviet_model = MaskablePPO.load(soviet_model_path, env=soviet_train_env)
+        else:
+            soviet_model = _make_model(soviet_train_env, steps_per_batch)
+
+        if us_model_path and os.path.exists(us_model_path):
+            us_model = MaskablePPO.load(us_model_path, env=us_train_env)
+        else:
+            us_model = _make_model(us_train_env, steps_per_batch)
+
+        us_opponent.set_model(us_model)
+        soviet_opponent.set_model(soviet_model)
+
+        # For demos: soviet_model plays Soviet, us_model plays US
+        model = soviet_model  # primary reference for saves
+    else:
+        # Single model self-play
+        selfplay_opponent = SelfPlayOpponent(faction=Faction.US)
+        train_env = DummyVecEnv([make_selfplay_env(rules, selfplay_opponent, seed=42)])
+
+        if model_path and os.path.exists(model_path):
+            model = MaskablePPO.load(model_path, env=train_env)
+        else:
+            model = _make_model(train_env, steps_per_batch)
+
+        selfplay_opponent.set_model(model)
 
     # Demo state
     demo_engine: GameEngine | None = None
-    # For demos, use a separate SelfPlayOpponent with same frozen model
     demo_opponent = SelfPlayOpponent(faction=Faction.US)
-    demo_opponent.set_model(model)
+    if dual_mode:
+        demo_opponent.set_model(us_model)
+    else:
+        demo_opponent.set_model(model)
 
     current_speed = speed_idx
     last_action_time = time.time()
@@ -493,22 +529,42 @@ def run_training_viewer(
 
     def train_one_batch():
         try:
-            model.learn(
-                total_timesteps=steps_per_batch,
-                reset_num_timesteps=False,
-                progress_bar=False,
-                callback=[metrics_callback],
-            )
+            if dual_mode:
+                # Train Soviet batch
+                soviet_model.learn(
+                    total_timesteps=steps_per_batch,
+                    reset_num_timesteps=False,
+                    progress_bar=False,
+                    callback=[metrics_callback],
+                )
+                # Train US batch
+                us_model.learn(
+                    total_timesteps=steps_per_batch,
+                    reset_num_timesteps=False,
+                    progress_bar=False,
+                    callback=[],
+                )
+                # Update frozen opponents
+                us_opponent.set_model(us_model)
+                soviet_opponent.set_model(soviet_model)
+                demo_opponent.set_model(us_model)
+            else:
+                model.learn(
+                    total_timesteps=steps_per_batch,
+                    reset_num_timesteps=False,
+                    progress_bar=False,
+                    callback=[metrics_callback],
+                )
+                selfplay_opponent.set_model(model)
+                demo_opponent.set_model(model)
+
             stats["timesteps"] += steps_per_batch
             stats["batch"] += 1
 
-            # Update self-play opponent with new model snapshot
-            selfplay_opponent.set_model(model)
-            demo_opponent.set_model(model)
-
             ent = 0.0
-            if hasattr(model, 'logger') and model.logger is not None:
-                nv = getattr(model.logger, 'name_to_value', {})
+            m = soviet_model if dual_mode else model
+            if hasattr(m, 'logger') and m.logger is not None:
+                nv = getattr(m.logger, 'name_to_value', {})
                 ent = abs(nv.get('train/entropy_loss', 0.0))
             metrics.record_batch(stats["timesteps"], entropy=ent)
         except Exception as e:
@@ -525,11 +581,14 @@ def run_training_viewer(
         last_action_time = time.time()
 
     def model_action(engine, faction):
-        """Both sides use the model. Live model for Soviet, frozen for US."""
+        """Both sides use the model. In dual mode, each faction uses its own model."""
         obs = encode_observation(engine, faction)
         mask = get_action_mask(engine)
 
-        m = model if faction == Faction.SOVIET else (demo_opponent._model or model)
+        if dual_mode:
+            m = soviet_model if faction == Faction.SOVIET else us_model
+        else:
+            m = model if faction == Faction.SOVIET else (demo_opponent._model or model)
         action_idx, _ = m.predict(obs, deterministic=False, action_masks=mask)
         action = decode_action(int(action_idx), engine)
         legal = engine.get_legal_actions()
@@ -565,8 +624,13 @@ def run_training_viewer(
                     current_speed = max(current_speed - 1, 0)
                 elif event.key == pygame.K_s:
                     os.makedirs("checkpoints", exist_ok=True)
-                    model.save("checkpoints/manual_save")
-                    print("Saved to checkpoints/manual_save")
+                    if dual_mode:
+                        soviet_model.save("checkpoints/soviet_model")
+                        us_model.save("checkpoints/us_model")
+                        print("Saved soviet_model and us_model")
+                    else:
+                        model.save("checkpoints/manual_save")
+                        print("Saved to checkpoints/manual_save")
                 elif event.key == pygame.K_h:
                     # Toggle heatmap mode
                     stats["heatmap_mode"] = (stats["heatmap_mode"] + 1) % len(HEATMAP_MODE_NAMES)
@@ -610,8 +674,13 @@ def run_training_viewer(
                 if stats["timesteps"] >= total_timesteps:
                     training_done = True
                     os.makedirs("checkpoints", exist_ok=True)
-                    model.save("checkpoints/final_model")
-                    print("Training complete! Saved to checkpoints/final_model")
+                    if dual_mode:
+                        soviet_model.save("checkpoints/soviet_model")
+                        us_model.save("checkpoints/us_model")
+                        print("Training complete! Saved soviet_model and us_model")
+                    else:
+                        model.save("checkpoints/final_model")
+                        print("Training complete! Saved to checkpoints/final_model")
                 start_demo()
                 stats["phase"] = "complete" if training_done else "demo"
 
@@ -664,7 +733,11 @@ def run_training_viewer(
         pygame.display.flip()
         clock.tick(60)
 
-    train_env.close()
+    if dual_mode:
+        soviet_train_env.close()
+        us_train_env.close()
+    else:
+        train_env.close()
     pygame.quit()
 
     if stats["games"] > 0:

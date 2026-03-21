@@ -70,12 +70,14 @@ class EnhancedMetricsCallback(BaseCallback):
         plot_freq: int = 50,
         rolling_window: int = 100,
         plot_dir: str = "logs/plots",
+        metric_prefix: str = "metrics",
         verbose: int = 0,
     ):
         super().__init__(verbose)
         self.plot_freq = plot_freq
         self.rolling_window = rolling_window
         self.plot_dir = plot_dir
+        self.metric_prefix = metric_prefix
 
         # Rolling metric deques
         self._game_lengths: deque[int] = deque(maxlen=rolling_window)
@@ -161,17 +163,18 @@ class EnhancedMetricsCallback(BaseCallback):
         if not self._game_lengths:
             return
 
-        self.logger.record("metrics/avg_game_length", np.mean(self._game_lengths))
-        self.logger.record("metrics/win_rate", np.mean(self._win_flags))
-        self.logger.record("metrics/soviet_towns", np.mean(self._soviet_towns))
-        self.logger.record("metrics/us_towns", np.mean(self._us_towns))
-        self.logger.record("metrics/soviet_units_surviving", np.mean(self._soviet_surviving))
+        p = self.metric_prefix
+        self.logger.record(f"{p}/avg_game_length", np.mean(self._game_lengths))
+        self.logger.record(f"{p}/win_rate", np.mean(self._win_flags))
+        self.logger.record(f"{p}/soviet_towns", np.mean(self._soviet_towns))
+        self.logger.record(f"{p}/us_towns", np.mean(self._us_towns))
+        self.logger.record(f"{p}/soviet_units_surviving", np.mean(self._soviet_surviving))
 
         total = sum(self._total_action_counts)
         if total > 0:
-            self.logger.record("metrics/move_rate", sum(self._move_counts) / total)
-            self.logger.record("metrics/combat_rate", sum(self._combat_counts) / total)
-            self.logger.record("metrics/pass_rate", sum(self._pass_counts) / total)
+            self.logger.record(f"{p}/move_rate", sum(self._move_counts) / total)
+            self.logger.record(f"{p}/combat_rate", sum(self._combat_counts) / total)
+            self.logger.record(f"{p}/pass_rate", sum(self._pass_counts) / total)
 
         # Combat result rates
         total_results = sum(
@@ -181,12 +184,12 @@ class EnhancedMetricsCallback(BaseCallback):
         if total_results > 0:
             for name in self._result_names:
                 rate = sum(self._combat_result_counts[name]) / total_results
-                self.logger.record(f"metrics/combat_{name.lower()}_rate", rate)
+                self.logger.record(f"{p}/combat_{name.lower()}_rate", rate)
 
         # Average attackers per combat
         all_atk = [a for counts in self._attacker_counts for a in counts]
         if all_atk:
-            self.logger.record("metrics/avg_attackers_per_combat", np.mean(all_atk))
+            self.logger.record(f"{p}/avg_attackers_per_combat", np.mean(all_atk))
 
     def _log_plots(self) -> None:
         import matplotlib.pyplot as plt
@@ -197,7 +200,7 @@ class EnhancedMetricsCallback(BaseCallback):
             # Position heatmap
             fig = plot_position_heatmap(self._position_heatmap)
             self.logger.record(
-                "plots/position_heatmap",
+                f"{self.metric_prefix}_plots/position_heatmap",
                 figure_to_numpy(fig),
                 exclude=("stdout",),
             )
@@ -206,7 +209,7 @@ class EnhancedMetricsCallback(BaseCallback):
             # Attack heatmap
             fig = plot_attack_heatmap(self._attack_heatmap)
             self.logger.record(
-                "plots/attack_heatmap",
+                f"{self.metric_prefix}_plots/attack_heatmap",
                 figure_to_numpy(fig),
                 exclude=("stdout",),
             )
@@ -231,7 +234,7 @@ class EnhancedMetricsCallback(BaseCallback):
 
                 fig = plot_combat_outcomes(results_history)
                 self.logger.record(
-                    "plots/combat_outcomes",
+                    f"{self.metric_prefix}_plots/combat_outcomes",
                     figure_to_numpy(fig),
                     exclude=("stdout",),
                 )
@@ -241,7 +244,7 @@ class EnhancedMetricsCallback(BaseCallback):
             if self._game_lengths:
                 fig = plot_game_length_distribution(list(self._game_lengths))
                 self.logger.record(
-                    "plots/game_length_dist",
+                    f"{self.metric_prefix}_plots/game_length_dist",
                     figure_to_numpy(fig),
                     exclude=("stdout",),
                 )
@@ -253,7 +256,7 @@ class EnhancedMetricsCallback(BaseCallback):
                     list(self._soviet_towns), list(self._us_towns),
                 )
                 self.logger.record(
-                    "plots/town_control",
+                    f"{self.metric_prefix}_plots/town_control",
                     figure_to_numpy(fig),
                     exclude=("stdout",),
                 )

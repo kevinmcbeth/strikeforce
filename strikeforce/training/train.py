@@ -220,3 +220,154 @@ def train(
     eval_env.close()
 
     return model
+
+
+def _create_model(config: TrainingConfig, env) -> MaskablePPO:
+    """Create a fresh MaskablePPO with the StrikeForce architecture."""
+    policy_kwargs = dict(
+        features_extractor_class=StrikeForceExtractor,
+        features_extractor_kwargs=dict(features_dim=320),
+        net_arch=dict(pi=[128, 128], vf=[128, 128]),
+        activation_fn=torch.nn.ReLU,
+    )
+    return MaskablePPO(
+        "MultiInputPolicy",
+        env,
+        learning_rate=config.learning_rate,
+        n_steps=config.n_steps,
+        batch_size=config.batch_size,
+        n_epochs=config.n_epochs,
+        gamma=config.gamma,
+        gae_lambda=config.gae_lambda,
+        clip_range=config.clip_range,
+        ent_coef=config.ent_coef,
+        vf_coef=config.vf_coef,
+        max_grad_norm=config.max_grad_norm,
+        policy_kwargs=policy_kwargs,
+        verbose=1,
+        tensorboard_log=config.log_dir,
+    )
+
+
+def train_dual(
+    config: TrainingConfig | None = None,
+    rules: RuleSet | None = None,
+    soviet_model_path: str | None = None,
+    us_model_path: str | None = None,
+) -> tuple[MaskablePPO, MaskablePPO]:
+    """Train two separate models (Soviet and US) via alternating self-play.
+
+    Each batch alternates: Soviet trains against frozen US, then US trains
+    against frozen Soviet. Both frozen opponents update after each cycle.
+
+    Returns:
+        Tuple of (soviet_model, us_model).
+    """
+    if config is None:
+        config = TrainingConfig()
+    if rules is None:
+        rules = RuleSet.basic()
+
+    os.makedirs(config.checkpoint_dir, exist_ok=True)
+    os.makedirs(config.log_dir, exist_ok=True)
+    os.makedirs(config.plot_dir, exist_ok=True)
+
+    # Opponents: each holds a frozen copy of the other faction's model
+    # Soviet env's opponent observes as US (plays the US side)
+    us_opponent = SelfPlayOpponent(faction=Faction.US)
+    # US env's opponent observes as Soviet (plays the Soviet side)
+    soviet_opponent = SelfPlayOpponent(faction=Faction.SOVIET)
+
+    # Environments
+    soviet_env = DummyVecEnv([
+        make_env(rules, agent_faction=Faction.SOVIET,
+                 opponent_instance=us_opponent, seed=i)
+        for i in range(config.n_envs)
+    ])
+    us_env = DummyVecEnv([
+        make_env(rules, agent_faction=Faction.US,
+                 opponent_instance=soviet_opponent, seed=100 + i)
+        for i in range(config.n_envs)
+    ])
+
+    # Create or load models
+    if soviet_model_path:
+        print(f"Loading Soviet model from {soviet_model_path}")
+        soviet_model = MaskablePPO.load(soviet_model_path, env=soviet_env)
+    else:
+        soviet_model = _create_model(config, soviet_env)
+
+    if us_model_path:
+        print(f"Loading US model from {us_model_path}")
+        us_model = MaskablePPO.load(us_model_path, env=us_env)
+    else:
+        us_model = _create_model(config, us_env)
+
+    # Give opponents their initial frozen copies
+    us_opponent.set_model(us_model)
+    soviet_opponent.set_model(soviet_model)
+
+    # Callbacks per faction
+    soviet_metrics = EnhancedMetricsCallback(
+        plot_freq=config.plot_freq, rolling_window=config.rolling_window,
+        plot_dir=config.plot_dir, metric_prefix="soviet", verbose=1,
+    )
+    us_metrics = EnhancedMetricsCallback(
+        plot_freq=config.plot_freq, rolling_window=config.rolling_window,
+        plot_dir=config.plot_dir, metric_prefix="us", verbose=1,
+    )
+    cleanup_callback = LogCleanupCallback(
+        log_dir=config.log_dir, checkpoint_dir=config.checkpoint_dir,
+        max_size_gb=config.max_log_size_gb, check_freq=config.cleanup_check_freq,
+    )
+
+    # Training loop: alternate batches
+    steps_per_side = config.n_steps
+    total_steps = 0
+    batch = 0
+    total_batches = config.total_timesteps // steps_per_side
+
+    print(f"Dual self-play: {config.total_timesteps:,} steps per side, "
+          f"{total_batches} batches")
+
+    while total_steps < config.total_timesteps:
+        batch += 1
+
+        # Soviet batch
+        soviet_model.learn(
+            total_timesteps=steps_per_side,
+            reset_num_timesteps=False,
+            callback=[soviet_metrics, cleanup_callback],
+            progress_bar=False,
+        )
+
+        # US batch
+        us_model.learn(
+            total_timesteps=steps_per_side,
+            reset_num_timesteps=False,
+            callback=[us_metrics],
+            progress_bar=False,
+        )
+
+        total_steps += steps_per_side
+
+        # Update frozen opponents with latest weights
+        us_opponent.set_model(us_model)
+        soviet_opponent.set_model(soviet_model)
+
+        if batch % 10 == 0 or total_steps >= config.total_timesteps:
+            print(f"Batch {batch}/{total_batches} | "
+                  f"Steps: {total_steps:,}/{config.total_timesteps:,}")
+
+    # Save both models
+    soviet_path = os.path.join(config.checkpoint_dir, "soviet_model")
+    us_path = os.path.join(config.checkpoint_dir, "us_model")
+    soviet_model.save(soviet_path)
+    us_model.save(us_path)
+    print(f"Soviet model saved to {soviet_path}")
+    print(f"US model saved to {us_path}")
+
+    soviet_env.close()
+    us_env.close()
+
+    return soviet_model, us_model

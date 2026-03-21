@@ -50,6 +50,17 @@ def find_latest_checkpoint(checkpoint_dir: str) -> str | None:
     return str(latest)
 
 
+def find_dual_checkpoints(checkpoint_dir: str) -> tuple[str | None, str | None]:
+    """Find the latest soviet_model.zip and us_model.zip for dual mode."""
+    ckpt = Path(checkpoint_dir)
+    soviet = ckpt / "soviet_model.zip"
+    us = ckpt / "us_model.zip"
+    return (
+        str(soviet) if soviet.exists() else None,
+        str(us) if us.exists() else None,
+    )
+
+
 def find_free_port(start: int = 6006) -> int:
     """Find an available port starting from `start`."""
     import socket
@@ -97,7 +108,9 @@ def main():
     parser.add_argument("--speed", type=int, default=2, choices=range(5),
                         help="Pygame animation speed (0=slow, 4=instant)")
     parser.add_argument("--self-play", action="store_true",
-                        help="Use self-play (frozen model copy as opponent)")
+                        help="Use self-play (single model, frozen copy as opponent)")
+    parser.add_argument("--dual", action="store_true",
+                        help="Dual self-play: separate Soviet and US models")
     parser.add_argument("--headless", action="store_true",
                         help="Run without Pygame visualization")
     parser.add_argument("--no-tensorboard", action="store_true",
@@ -145,12 +158,47 @@ def main():
 
     start_time = time.time()
 
+    # Resolve dual mode checkpoint paths
+    soviet_path = None
+    us_path = None
+    if args.dual and not args.fresh:
+        soviet_path, us_path = find_dual_checkpoints(config.checkpoint_dir)
+        if soviet_path and us_path:
+            print(f"Auto-resuming dual: {soviet_path}, {us_path}")
+        elif soviet_path or us_path:
+            print("Warning: only one dual model found, starting both fresh.")
+            soviet_path = us_path = None
+        else:
+            print("No dual checkpoints found, starting fresh.")
+
     try:
-        if args.headless:
-            # Headless mode: use the standard training pipeline
+        if args.dual:
+            if args.headless:
+                from strikeforce.training.train import train_dual
+                print(f"Starting dual headless training: {args.timesteps:,} steps, {args.rules} rules")
+                train_dual(
+                    config=config,
+                    rules=rules,
+                    soviet_model_path=soviet_path,
+                    us_model_path=us_path,
+                )
+            else:
+                from scripts.train_and_watch import run_training_viewer
+                print(f"Starting dual training with live visualization: {args.timesteps:,} steps")
+                run_training_viewer(
+                    rules=rules,
+                    steps_per_batch=args.batch,
+                    total_timesteps=args.timesteps,
+                    model_path=model_path,
+                    speed_idx=args.speed,
+                    dual_mode=True,
+                    soviet_model_path=soviet_path,
+                    us_model_path=us_path,
+                )
+        elif args.headless:
             from strikeforce.training.train import train
             print(f"Starting headless training: {args.timesteps:,} steps, {args.rules} rules")
-            model = train(
+            train(
                 config=config,
                 rules=rules,
                 opponent_type="random",
@@ -158,7 +206,6 @@ def main():
                 self_play=args.self_play,
             )
         else:
-            # Pygame mode: use train_and_watch
             from scripts.train_and_watch import run_training_viewer
             print(f"Starting training with live visualization: {args.timesteps:,} steps")
             run_training_viewer(

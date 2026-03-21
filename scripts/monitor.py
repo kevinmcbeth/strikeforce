@@ -88,12 +88,16 @@ def main():
                         default="basic", help="Rule set")
     parser.add_argument("--resume", type=str, default=None,
                         help="Path to model to resume training")
-    parser.add_argument("--auto-resume", action="store_true",
-                        help="Automatically resume from the latest checkpoint")
+    parser.add_argument("--auto-resume", action="store_true", default=True,
+                        help="Automatically resume from the latest checkpoint (default: on)")
+    parser.add_argument("--fresh", action="store_true",
+                        help="Start fresh, ignoring existing checkpoints")
     parser.add_argument("--batch", type=int, default=1024,
                         help="Steps per training batch (Pygame mode)")
     parser.add_argument("--speed", type=int, default=2, choices=range(5),
                         help="Pygame animation speed (0=slow, 4=instant)")
+    parser.add_argument("--self-play", action="store_true",
+                        help="Use self-play (frozen model copy as opponent)")
     parser.add_argument("--headless", action="store_true",
                         help="Run without Pygame visualization")
     parser.add_argument("--no-tensorboard", action="store_true",
@@ -115,7 +119,7 @@ def main():
 
     # Auto-resume: find latest checkpoint if no explicit --resume given
     model_path = args.resume
-    if model_path is None and args.auto_resume:
+    if model_path is None and args.auto_resume and not args.fresh:
         model_path = find_latest_checkpoint(config.checkpoint_dir)
         if model_path:
             print(f"Auto-resuming from: {model_path}")
@@ -151,6 +155,7 @@ def main():
                 rules=rules,
                 opponent_type="random",
                 model_path=model_path,
+                self_play=args.self_play,
             )
         else:
             # Pygame mode: use train_and_watch

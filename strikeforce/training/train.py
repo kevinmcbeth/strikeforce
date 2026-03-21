@@ -7,12 +7,14 @@ from typing import Callable
 
 from sb3_contrib import MaskablePPO
 from stable_baselines3.common.vec_env import SubprocVecEnv, DummyVecEnv
-from stable_baselines3.common.callbacks import EvalCallback, CheckpointCallback
+from stable_baselines3.common.callbacks import BaseCallback, EvalCallback, CheckpointCallback
 
 from strikeforce.core.rules import RuleSet
 from strikeforce.core.units import Faction
 from strikeforce.gym_env.env import StrikeForceEnv
-from strikeforce.gym_env.opponents import RandomOpponent, AggressiveOpponent
+from strikeforce.gym_env.opponents import (
+    RandomOpponent, AggressiveOpponent, SelfPlayOpponent,
+)
 from strikeforce.training.config import TrainingConfig
 from strikeforce.training.callbacks import (
     WinRateCallback,
@@ -22,15 +24,36 @@ from strikeforce.training.callbacks import (
 )
 
 
+class SelfPlayUpdateCallback(BaseCallback):
+    """Updates frozen self-play opponent with latest model weights."""
+
+    def __init__(self, opponent: SelfPlayOpponent, update_freq: int = 2048, verbose: int = 0):
+        super().__init__(verbose)
+        self.opponent = opponent
+        self.update_freq = update_freq
+        self._last_update = 0
+
+    def _on_step(self) -> bool:
+        if self.num_timesteps - self._last_update >= self.update_freq:
+            self.opponent.set_model(self.model)
+            self._last_update = self.num_timesteps
+            if self.verbose:
+                print(f"Self-play opponent updated at step {self.num_timesteps}")
+        return True
+
+
 def make_env(
     rules: RuleSet,
     agent_faction: Faction = Faction.SOVIET,
     opponent_type: str = "random",
+    opponent_instance: SelfPlayOpponent | None = None,
     seed: int = 0,
 ) -> Callable:
     """Create a function that returns a configured env (for vec envs)."""
     def _init() -> StrikeForceEnv:
-        if opponent_type == "aggressive":
+        if opponent_instance is not None:
+            opponent = opponent_instance
+        elif opponent_type == "aggressive":
             opponent = AggressiveOpponent()
         else:
             opponent = RandomOpponent()
@@ -49,14 +72,17 @@ def train(
     rules: RuleSet | None = None,
     opponent_type: str = "random",
     model_path: str | None = None,
+    self_play: bool = False,
 ) -> MaskablePPO:
     """Train a MaskablePPO agent.
 
     Args:
         config: Training hyperparameters.
         rules: Game rules to use.
-        opponent_type: "random" or "aggressive".
+        opponent_type: "random" or "aggressive" (ignored if self_play=True).
         model_path: Path to load a pretrained model to continue training.
+        self_play: If True, opponent is a frozen copy of the model updated
+            every n_steps. Overrides opponent_type.
 
     Returns:
         Trained MaskablePPO model.
@@ -71,8 +97,21 @@ def train(
     os.makedirs(config.plot_dir, exist_ok=True)
     os.makedirs(config.elo_snapshot_dir, exist_ok=True)
 
+    # Set up opponent
+    selfplay_opponent = None
+    if self_play:
+        # All envs share one SelfPlayOpponent instance (DummyVecEnv only
+        # for self-play since SubprocVecEnv can't share the opponent object)
+        selfplay_opponent = SelfPlayOpponent(faction=Faction.US)
+
     # Create vectorized envs
-    if config.n_envs > 1:
+    if self_play:
+        # Must use DummyVecEnv so all envs share the same opponent object
+        env = DummyVecEnv([
+            make_env(rules, opponent_instance=selfplay_opponent, seed=i)
+            for i in range(config.n_envs)
+        ])
+    elif config.n_envs > 1:
         env = SubprocVecEnv([
             make_env(rules, opponent_type=opponent_type, seed=i)
             for i in range(config.n_envs)
@@ -141,17 +180,26 @@ def train(
             tensorboard_log=config.log_dir,
         )
 
-    print(f"Training for {config.total_timesteps} timesteps vs {opponent_type} opponent")
+    # Give self-play opponent the initial model snapshot
+    callbacks = [
+        eval_callback,
+        checkpoint_callback,
+        win_rate_callback,
+        enhanced_metrics_callback,
+        elo_callback,
+        cleanup_callback,
+    ]
+    if self_play and selfplay_opponent is not None:
+        selfplay_opponent.set_model(model)
+        callbacks.append(SelfPlayUpdateCallback(
+            selfplay_opponent, update_freq=config.n_steps, verbose=1,
+        ))
+
+    opp_label = "self-play" if self_play else opponent_type
+    print(f"Training for {config.total_timesteps} timesteps vs {opp_label} opponent")
     model.learn(
         total_timesteps=config.total_timesteps,
-        callback=[
-            eval_callback,
-            checkpoint_callback,
-            win_rate_callback,
-            enhanced_metrics_callback,
-            elo_callback,
-            cleanup_callback,
-        ],
+        callback=callbacks,
         progress_bar=True,
     )
 

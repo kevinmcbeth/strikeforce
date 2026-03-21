@@ -44,7 +44,7 @@ class GameMap:
         terrain: dict[Hex, TerrainHex] = {}
 
         # Forest hexes
-        for h in [Hex(1, 5), Hex(2, 6), Hex(2, 2), Hex(4, 5), Hex(5, 1)]:
+        for h in [Hex(1, 5), Hex(2, 6), Hex(2, 2), Hex(4, 5), Hex(5, 2)]:
             terrain[h] = TerrainHex(TerrainType.FOREST)
 
         # Town hexes

@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from typing import Callable
 
+import torch
 from sb3_contrib import MaskablePPO
 from stable_baselines3.common.vec_env import SubprocVecEnv, DummyVecEnv
 from stable_baselines3.common.callbacks import BaseCallback, EvalCallback, CheckpointCallback
@@ -22,6 +23,7 @@ from strikeforce.training.callbacks import (
     EloSnapshotCallback,
     LogCleanupCallback,
 )
+from strikeforce.training.feature_extractor import StrikeForceExtractor
 
 
 class SelfPlayUpdateCallback(BaseCallback):
@@ -163,6 +165,12 @@ def train(
         print(f"Loading model from {model_path}")
         model = MaskablePPO.load(model_path, env=env)
     else:
+        policy_kwargs = dict(
+            features_extractor_class=StrikeForceExtractor,
+            features_extractor_kwargs=dict(features_dim=320),
+            net_arch=dict(pi=[128, 128], vf=[128, 128]),
+            activation_fn=torch.nn.ReLU,
+        )
         model = MaskablePPO(
             "MultiInputPolicy",
             env,
@@ -176,6 +184,7 @@ def train(
             ent_coef=config.ent_coef,
             vf_coef=config.vf_coef,
             max_grad_norm=config.max_grad_norm,
+            policy_kwargs=policy_kwargs,
             verbose=1,
             tensorboard_log=config.log_dir,
         )

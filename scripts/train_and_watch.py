@@ -458,10 +458,19 @@ def run_training_viewer(
         print(f"Loading model from {model_path}")
         model = MaskablePPO.load(model_path, env=train_env)
     else:
+        import torch
+        from strikeforce.training.feature_extractor import StrikeForceExtractor
+        policy_kwargs = dict(
+            features_extractor_class=StrikeForceExtractor,
+            features_extractor_kwargs=dict(features_dim=320),
+            net_arch=dict(pi=[128, 128], vf=[128, 128]),
+            activation_fn=torch.nn.ReLU,
+        )
         model = MaskablePPO(
             "MultiInputPolicy", train_env,
             learning_rate=3e-4, n_steps=steps_per_batch, batch_size=64,
             n_epochs=10, gamma=0.99, ent_coef=0.01, verbose=0,
+            policy_kwargs=policy_kwargs,
         )
 
     # Give opponent first snapshot of the model

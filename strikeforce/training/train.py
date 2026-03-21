@@ -204,6 +204,9 @@ def train(
             selfplay_opponent, update_freq=config.n_steps, verbose=1,
         ))
 
+    # Disable distribution validation to avoid float32 precision errors
+    torch.distributions.Distribution.set_default_validate_args(False)
+
     opp_label = "self-play" if self_play else opponent_type
     print(f"Training for {config.total_timesteps} timesteps vs {opp_label} opponent")
     model.learn(
@@ -326,6 +329,10 @@ def train_dual(
     total_steps = 0
     batch = 0
     total_batches = config.total_timesteps // steps_per_side
+
+    # Disable distribution validation to avoid float32 precision errors
+    # with MaskablePPO's masked softmax (probs may not sum to exactly 1.0)
+    torch.distributions.Distribution.set_default_validate_args(False)
 
     print(f"Dual self-play: {config.total_timesteps:,} steps per side, "
           f"{total_batches} batches")
